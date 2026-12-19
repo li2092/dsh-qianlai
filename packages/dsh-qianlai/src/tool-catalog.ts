@@ -909,10 +909,21 @@ function registerEntryAndUploadTools(deps: ToolCatalogDeps): (() => void)[] {
     ),
     tool(
       'moneycome_list_vouchers',
-      '列出某月有效凭证（凭证号、日期、摘要、分录与缺凭据）。',
-      periodKey,
+      '列出某月有效凭证（凭证号、日期、摘要、分录与缺凭据；支持 limit/offset 分页）。',
+      {
+        ...periodKey,
+        limit: { type: 'integer', minimum: 1, maximum: 100, description: '单次返回条数（1-100，默认 40）' },
+        offset: { type: 'integer', minimum: 0, description: '分页起始偏移（从 0 开始，默认 0）' },
+      },
       ['periodKey'],
-      (a) => ({ accepted: true, vouchers: listVouchers(store, String(a.periodKey ?? '')) }),
+      (a) => {
+        const all = listVouchers(store, String(a.periodKey ?? ''))
+        const offset = typeof a.offset === 'number' ? a.offset : 0
+        const limit = typeof a.limit === 'number' ? a.limit : 40
+        const vouchers = all.slice(offset, offset + limit)
+        const nextOffset = offset + vouchers.length < all.length ? offset + vouchers.length : null
+        return { accepted: true, vouchers, totalCount: all.length, truncated: nextOffset !== null, nextOffset }
+      },
     ),
     tool(
       'moneycome_read_upload',
@@ -1002,13 +1013,21 @@ function registerStatementAndClosingTools(deps: ToolCatalogDeps): (() => void)[]
     ),
     tool(
       'moneycome_unrecorded_statement_lines',
-      '列出已导入但未关联凭证的银行流水（可按月筛）。',
-      { periodKey: str('会计期间 YYYY-MM，可省') },
+      '列出已导入但未关联凭证的银行流水（可按月筛；支持 limit/offset 分页）。',
+      {
+        periodKey: str('会计期间 YYYY-MM，可省'),
+        limit: { type: 'integer', minimum: 1, maximum: 100, description: '单次返回条数（1-100，默认 40）' },
+        offset: { type: 'integer', minimum: 0, description: '分页起始偏移（从 0 开始，默认 0）' },
+      },
       [],
-      (a) => ({
-        accepted: true,
-        lines: unrecordedStatementLines(store, typeof a.periodKey === 'string' && a.periodKey ? a.periodKey : undefined),
-      }),
+      (a) => {
+        const all = unrecordedStatementLines(store, typeof a.periodKey === 'string' && a.periodKey ? a.periodKey : undefined)
+        const offset = typeof a.offset === 'number' ? a.offset : 0
+        const limit = typeof a.limit === 'number' ? a.limit : 40
+        const lines = all.slice(offset, offset + limit)
+        const nextOffset = offset + lines.length < all.length ? offset + lines.length : null
+        return { accepted: true, lines, totalCount: all.length, truncated: nextOffset !== null, nextOffset }
+      },
     ),
     tool(
       'moneycome_link_statement',
