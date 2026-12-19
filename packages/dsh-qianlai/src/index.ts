@@ -108,6 +108,12 @@ const READ_ONLY_TOOLS = new Set([
   'moneycome_work_briefing',
 ])
 
+const WORK_NOTE_WRITE_TOOLS = new Set([
+  'moneycome_work_matter',
+  'moneycome_funds_schedule',
+  'moneycome_historical_handoff',
+])
+
 const NON_POSTING_KEYS = new Set(['preview', 'requestApproval', 'workMatterRevision'])
 
 const MAX_TOOL_OUTPUT_CHARS = 48_000
@@ -528,7 +534,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           try {
             if (disposed) return logOutcome(refuse('TOOL_CANCELLED', '插件已停止，没有改动账本。'), args)
             if (exec?.signal.aborted) return logOutcome(refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。'), args)
-            if (isIntroductionSession(exec?.agent?.session.id) && (WORK_OPERATIONS.has(name) || name === 'moneycome_save_work_note' || (name === 'moneycome_wechat' && args.action !== 'status')))
+            if (isIntroductionSession(exec?.agent?.session.id) && (WORK_OPERATIONS.has(name) || WORK_NOTE_WRITE_TOOLS.has(name) || (name === 'moneycome_wechat' && args.action !== 'status')))
               return logOutcome(refuse('INTRODUCTION_READ_ONLY', '本轮只整理微信接入后的业务摘要，不执行或批准账务操作。请等老板明确提出后再办理。'), args)
             if (asynchronous) {
               const asyncResult = logOutcome(toLosslessJson(await run(args, exec?.signal, exec)), args)

@@ -15,7 +15,7 @@ const BASE_TOOLS = [
   'moneycome_read_referenced_pdf',
   'moneycome_work_progress',
   'moneycome_material_archive',
-  'moneycome_save_work_note',
+  'moneycome_work_matter',
 ] as const
 
 /**
@@ -64,6 +64,8 @@ const FORMAL_BOOK_CORE_TOOLS = [
   'moneycome_quarter_filing_prep',
   'moneycome_payroll',
   'moneycome_benefits',
+  'moneycome_funds_schedule',
+  'moneycome_historical_handoff',
 ] as const
 
 /** 仅限桌面或网页端使用的交互式工具（微信会话由 guard 与执行层双重拒绝）。 */

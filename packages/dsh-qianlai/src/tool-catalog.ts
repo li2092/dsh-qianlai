@@ -223,37 +223,60 @@ function registerOnboardingAndWorkTools(deps: ToolCatalogDeps): (() => void)[] {
       a => inspectMaterialArchive(store, a.matterId as number),
     ),
     tool(
-      'moneycome_save_work_note',
-      '维护待办事项（create/update-matter、attach-material）、资金安排（schedule/cancel-funds）、历史交接（plan-handoff、record-handoff-balance）或简短笔记（省 action）。不生成凭证，不存密码或验证码。',
+      'moneycome_work_matter',
+      '【维护跨会话待办事项、关联材料或简短备忘笔记】必填 action（create-matter / update-matter / attach-material / save-note）；不生成凭证，不存密码或验证码。记录未来收付款安排改用 moneycome_funds_schedule；历史交接计划与差额改用 moneycome_historical_handoff。',
       {
-        action: { type: 'string', enum: ['create-matter', 'update-matter', 'attach-material', 'schedule-funds', 'cancel-funds', 'plan-handoff', 'record-handoff-balance'] },
-        title: str('待办简称（≤120字）'),
+        action: { type: 'string', enum: ['create-matter', 'update-matter', 'attach-material', 'save-note'] },
+        title: str('待办简称（≤120字，create/update-matter）'),
         period: str('所属月 YYYY-MM'),
-        missing: { type: 'array', items: { type: 'string' }, description: '未核实缺项列表' },
-        matterId: { type: 'integer', description: '事项 ID' },
-        revision: { type: 'integer', description: '最新事项版本' },
+        missing: { type: 'array', items: { type: 'string' }, description: '未核实缺项列表（中文，禁填英文角色码）' },
+        matterId: { type: 'integer', minimum: 1, description: '事项 ID（update-matter/attach-material 必填）' },
+        revision: { type: 'integer', minimum: 0, description: '最新事项版本' },
         materialId,
-        replacesMaterialId: { type: 'integer', description: '被替换旧材料 ID' },
+        replacesMaterialId: { type: 'integer', minimum: 1, description: '被替换旧材料 ID' },
+        note: str('简短备忘笔记（action 为 save-note 时必填）'),
+        sourceEventIds: { type: 'array', items: { type: 'integer', minimum: 1 }, description: '关联业务事件 ID（save-note 可选）' },
+      },
+      ['action'],
+      (a) => {
+        if (a.action === 'save-note') return saveWorkNote(store, String(a.note ?? ''), (a.sourceEventIds ?? []) as number[])
+        return saveWorkMatter(store, a)
+      },
+    ),
+    tool(
+      'moneycome_funds_schedule',
+      '【登记或取消未来计划收付款安排（仅作提醒与资金跟踪，不视为已收付、不生成凭证）】必填 action（schedule-funds / cancel-funds）；不存密码或验证码。待办与笔记改用 moneycome_work_matter。',
+      {
+        action: { type: 'string', enum: ['schedule-funds', 'cancel-funds'] },
+        title: str('款项说明（≤120字）'),
         scheduledOn: str('计划日期 YYYY-MM-DD'),
         fundsAmount: str('计划金额（元）'),
-        fundsDirection: { type: 'string', enum: ['receipt', 'payment'] },
-        arrangementId: { type: 'integer', description: '资金安排 ID' },
-        note: str('简短笔记（省 action 时用）'),
-        sourceEventIds: { type: 'array', items: { type: 'integer' } },
-        firstOperatingMonth: str('实际经营起月 YYYY-MM'),
-        coveredMonths: { type: 'array', items: { type: 'string' }, description: '原件证实已做账月份' },
-        handoffBalanceKind: { type: 'string', enum: ['bank_difference', 'owner_advance'] },
-        handoffAmount: str('核实金额（未知省）'),
-        adjustmentId: { type: 'integer', description: '原交接记录 ID' },
-        handoffVoucherNo: str('已结清凭证号'),
+        fundsDirection: { type: 'string', enum: ['receipt', 'payment'], description: 'receipt 预计收款 / payment 预计付款' },
+        arrangementId: { type: 'integer', minimum: 1, description: '资金安排 ID（cancel-funds 必填）' },
+        period: str('所属月 YYYY-MM'),
       },
-      [],
+      ['action'],
+      (a) => saveFundsArrangement(store, a, new Date()),
+    ),
+    tool(
+      'moneycome_historical_handoff',
+      '【记录旧账历史交接计划与接账差额/老板垫款待核对记录（不生成凭证）】必填 action（plan-handoff / record-handoff-balance）；不存密码或验证码。正式补记历史缺月凭证改用 moneycome_historical_backfill。',
+      {
+        action: { type: 'string', enum: ['plan-handoff', 'record-handoff-balance'] },
+        materialId,
+        firstOperatingMonth: str('实际经营起月 YYYY-MM（plan-handoff）'),
+        coveredMonths: { type: 'array', items: { type: 'string' }, description: '原件证实已做账月份（plan-handoff）' },
+        handoffBalanceKind: { type: 'string', enum: ['bank_difference', 'owner_advance'], description: '接账差额类型（record-handoff-balance）' },
+        handoffAmount: str('核实金额元（未知省）'),
+        adjustmentId: { type: 'integer', minimum: 1, description: '原交接记录 ID（回填结清时传）' },
+        handoffVoucherNo: str('已结清凭证号'),
+        title: str('简短说明'),
+        period: str('所属月 YYYY-MM'),
+      },
+      ['action'],
       (a) => {
-        if (a.action === 'schedule-funds' || a.action === 'cancel-funds') return saveFundsArrangement(store, a, new Date())
         if (a.action === 'plan-handoff') return planHistoricalHandoff(store, a, new Date())
-        if (a.action === 'record-handoff-balance') return recordHandoffBalance(store, a, new Date())
-        if (a.action === undefined) return saveWorkNote(store, String(a.note ?? ''), (a.sourceEventIds ?? []) as number[])
-        return saveWorkMatter(store, a)
+        return recordHandoffBalance(store, a, new Date())
       },
     ),
     tool(
