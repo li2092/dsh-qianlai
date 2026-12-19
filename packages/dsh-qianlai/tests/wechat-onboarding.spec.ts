@@ -432,7 +432,7 @@ describe('微信欢迎与桌面任务主动续接', () => {
     const net = network(), dir = directory(savedLogin)
     const tools = new Map<string, Parameters<Parameters<typeof applyTools>[0]['tools']['register']>[0]>()
     let disposeTools = () => {}
-    applyTools({ effect: fn => { disposeTools = fn() }, tools: { register: tool => { tools.set(tool.name, tool); return () => {} } } }, { bookPath: join(dir, 'book.sqlite') })
+    applyTools({ effect: fn => { disposeTools = fn() }, tools: { register: tool => { tools.set(tool.name, tool); return () => {} } } }, { bookPath: join(dir, 'book.sqlite'), stagedTools: false })
     disposers.push(() => disposeTools())
     let denied: unknown
     const active = host(dir, { during: async () => {

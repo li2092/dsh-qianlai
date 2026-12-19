@@ -39,7 +39,7 @@ function registerTools() {
   apply({
     effect: fn => { dispose = fn() },
     tools: { register: t => { tools.set(t.name, t as typeof tools extends Map<string, infer V> ? V : never); return () => {} } },
-  }, { bookPath: ':memory:' })
+  }, { bookPath: ':memory:', stagedTools: false })
   cleanups.push(() => dispose())
   return tools
 }

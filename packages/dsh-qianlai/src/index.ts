@@ -41,6 +41,7 @@ import {
   type UserQuestionAnswer,
   type UserQuestions,
 } from './tool-catalog.js'
+import { DESKTOP_ONLY_TOOLS, resolveVisibleToolNames } from './tool-stages.js'
 import type { MaterialSource, UploadResult } from './uploads.js'
 import { isIntroductionSession, isWechatSession } from './wechat/control.js'
 import { compactWechatWorkResult } from './wechat/work-privacy.js'
@@ -63,6 +64,11 @@ export interface Config {
    * 省略时是张姐会话里的工具。
    */
   readonly mode?: 'tools' | 'ui'
+  /**
+   * 是否按当前账本生命周期动态按阶段注册工具（默认 true）；
+   * 设为 false 时启动即全量注册所有工具（仅用于需要无前置状态直接访问全部工具的测试）。
+   */
+  readonly stagedTools?: boolean
 }
 
 interface ToolDefinition {
@@ -271,12 +277,34 @@ export function apply(ctx: Context, config: Config = {}): void {
     const turnFailures = new WeakMap<PdfReferenceSession, Map<string, number>>()
     const onboarding = new CompanyOnboarding(store)
     const recentReports = new WeakMap<PdfReferenceSession, RecentReportState>()
+    const stagedToolsEnabled = config.stagedTools !== false
+    const catalog = new Map<string, ToolDefinition>()
+    const activeRegistrations = new Map<string, () => void>()
+    let disposed = false
+
+    const syncRegisteredTools = () => {
+      if (disposed) return
+      const target = stagedToolsEnabled ? resolveVisibleToolNames(store, onboarding) : new Set(catalog.keys())
+      for (const [name, dispose] of [...activeRegistrations]) {
+        if (!target.has(name)) {
+          activeRegistrations.delete(name)
+          dispose()
+        }
+      }
+      for (const name of target) {
+        if (activeRegistrations.has(name)) continue
+        const def = catalog.get(name)
+        if (!def) continue
+        activeRegistrations.set(name, ctx.tools.register(def))
+      }
+    }
 
     const stopObserving = ctx.on?.('session/event', (session, event) => {
       pdfReferences.observe(session, event)
       if (event.type === 'turn/start') {
         questionTurns.set(session, { guiding: false })
         turnFailures.set(session, new Map())
+        syncRegisteredTools()
       }
       if (event.type === 'turn/end') {
         questionTurns.delete(session)
@@ -362,6 +390,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
 
     const stopQuestionGuard = ctx.tools.guard?.((execution) => {
+      const guardSessionId = execution.agent?.session.id
+      if (guardSessionId && (isWechatSession(guardSessionId) || isIntroductionSession(guardSessionId)) && DESKTOP_ONLY_TOOLS.has(execution.name)) {
+        return '该操作需要桌面或网页端专用交互卡片，请在桌面或网页的钱来张姐对话中办理。'
+      }
       if (execution.name !== 'ask_user_question') return
       const questions: unknown[] = Array.isArray(execution.arguments?.questions) ? execution.arguments.questions : []
       const session = execution.agent?.session
@@ -384,8 +416,6 @@ export function apply(ctx: Context, config: Config = {}): void {
         if (execution.callId) turn.questionCallId = execution.callId
       }
     })
-
-    let disposed = false
 
     const attachPageImages = async ({ images = [], ...result }: UploadResult, page: number, signal?: AbortSignal): Promise<UploadResult> => {
       const attachments = ctx.get?.('attachments') as { saveImage(input: { data: Uint8Array; mediaType: string; name: string }): Promise<unknown> } | undefined
@@ -432,7 +462,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       const parameters = STRICT_ARGS_TOOLS.has(name)
         ? { type: 'object', properties, required, additionalProperties: false }
         : { type: 'object', properties, required }
-      return ctx.tools.register({
+      const definition: ToolDefinition = {
         name,
         description,
         parameters,
@@ -500,7 +530,11 @@ export function apply(ctx: Context, config: Config = {}): void {
             if (exec?.signal.aborted) return logOutcome(refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。'), args)
             if (isIntroductionSession(exec?.agent?.session.id) && (WORK_OPERATIONS.has(name) || name === 'moneycome_save_work_note' || (name === 'moneycome_wechat' && args.action !== 'status')))
               return logOutcome(refuse('INTRODUCTION_READ_ONLY', '本轮只整理微信接入后的业务摘要，不执行或批准账务操作。请等老板明确提出后再办理。'), args)
-            if (asynchronous) return logOutcome(toLosslessJson(await run(args, exec?.signal, exec)), args)
+            if (asynchronous) {
+              const asyncResult = logOutcome(toLosslessJson(await run(args, exec?.signal, exec)), args)
+              syncRegisteredTools()
+              return asyncResult
+            }
             const entryPreview = name === 'moneycome_record_entry' && args.preview === true
             const confirmEntry = name === 'moneycome_record_entry' && args.requestApproval === true
             if (entryPreview && confirmEntry) return logOutcome(refuse('ENTRY_MODE_CONFLICT', '请分别选择只看预演或发起正式记账确认。'), args)
@@ -601,7 +635,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             const runInTransaction = isReadOnly
               ? store.readTransaction.bind(store)
               : store.transaction.bind(store)
-            return logOutcome(runInTransaction(() => {
+            const output = logOutcome(runInTransaction(() => {
               if (critical) {
                 const cached = previous()
                 if (cached !== undefined) return cached
@@ -626,6 +660,8 @@ export function apply(ctx: Context, config: Config = {}): void {
                 return toLosslessJson(compactWechatWorkResult(name, result))
               return toLosslessJson(result)
             }), args)
+            if (!isReadOnly) syncRegisteredTools()
+            return output
           } catch (error) {
             // 出错时整个事务回滚，账本保持调用前的样子。
             return logOutcome(refuse('TOOL_FAILED', '这一步没做成，账本没有改动。可以稍后再试一次；还不行就照实告诉老板。', {
@@ -633,7 +669,16 @@ export function apply(ctx: Context, config: Config = {}): void {
             }), args)
           }
         },
-      })
+      }
+      catalog.set(name, definition)
+      return () => {
+        catalog.delete(name)
+        const dispose = activeRegistrations.get(name)
+        if (dispose) {
+          activeRegistrations.delete(name)
+          dispose()
+        }
+      }
     }
 
     const disposers = registerAllMoneycomeTools({
@@ -653,6 +698,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       rememberMaterial,
       isDisposed: () => disposed,
     })
+    syncRegisteredTools()
 
     return () => {
       disposed = true
@@ -661,6 +707,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       stopReportPrompt?.()
       stopStagePrompt?.()
       stopOnboardingPrompt?.()
+      for (const dispose of activeRegistrations.values()) dispose()
+      activeRegistrations.clear()
       for (const dispose of disposers) dispose()
       store.close()
     }
